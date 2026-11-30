@@ -118,7 +118,7 @@ W.media = {
     const visualizer = h('div', 'm-visualizer', ...bars);
     visualizer.hidden = true;
     visualizer.setAttribute('aria-hidden', 'true');
-    q('.art-wrap').append(visualizer);
+    q('.m-text').append(visualizer);
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const spectrum = watchSpectrum(box, ctx.page, () => media?.playing && !media.phone && !reducedMotion.matches);
     const paintSpectrum = () => {

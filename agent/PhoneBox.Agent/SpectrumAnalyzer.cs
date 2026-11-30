@@ -10,7 +10,7 @@ namespace PhoneBox.Agent;
 
 /// <summary>
 /// Live audio spectrum of what the computer is playing, for the "Spectrum bars" widget. Windows (WASAPI loopback
-/// of the default output device) and Linux (parec on the default output's monitor, on PipeWire, with "Show sound levels
+/// of the default or audible render output) and Linux (parec on the default output's monitor, on PipeWire, with "Show sound levels
 /// on Linux" on). Capture runs only while a panel shows the widget: every <see cref="Want"/> keeps it
 /// going for a few seconds, and only when an enabled page has the widget. The audio never leaves this class; the phone
 /// gets 48 band levels per frame. Elsewhere it stays inactive.
@@ -174,13 +174,13 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
     private readonly float[] _ring = new float[FftSize * 2];
     private readonly float[] _last = new float[FftSize];
     private int _ringPos;
-    private long _lastAudio;
+    private long _lastAudio, _lastSignal;
     private int _ticking, _tickCount;
     private WasapiLoopbackCapture? _capture;
     // disposes the capture and the endpoint it was opened on (WasapiCapture.Dispose() does not release that), together
     // and once: from RecordingStopped, or from Stop when StopRecording throws
     private Action? _release;
-    private string? _deviceId; // the output device being captured, to follow a change of the default output
+    private string? _deviceId, _defaultDeviceId;
     private System.Threading.Timer? _timer;
     private int _sampleRate = 48000;
     private bool _failing; // the last Start failed (warned once); under _gate
@@ -203,7 +203,31 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
         catch { return null; }
     }
 
-    private void Start()
+    // Some virtual render outputs report a peak but deliver silent loopback samples. The physical output they feed
+    // is a separate render endpoint, and can still supply audio to the visualizer.
+    private static string? AudibleOutput(string? currentId, string? defaultId)
+    {
+        using var devices = new MMDeviceEnumerator();
+        using var outputs = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+        string? selected = null;
+        var highest = 0.001f;
+        foreach (var output in outputs)
+        using (output)
+        {
+            try
+            {
+                if (output.ID == currentId || output.ID == defaultId || output.AudioEndpointVolume.Mute) continue;
+                var peak = output.AudioMeterInformation.MasterPeakValue;
+                if (peak <= highest) continue;
+                highest = peak;
+                selected = output.ID;
+            }
+            catch (Exception) { /* an output can disappear while it is being enumerated */ }
+        }
+        return selected;
+    }
+
+    private void Start(string? outputId = null)
     {
         lock (_gate)
         {
@@ -213,7 +237,7 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
             try
             {
                 using (var devices = new MMDeviceEnumerator())
-                    device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                    device = outputId is null ? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia) : devices.GetDevice(outputId);
                 capture = new WasapiLoopbackCapture(device);
                 // read before StartRecording: once the capture thread runs, a throw here would dispose it under _gate,
                 // and its RecordingStopped handler waits for _gate
@@ -249,10 +273,18 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
                     }
                     Release();
                 };
+                lock (_ring)
+                {
+                    Array.Clear(_ring);
+                    _ringPos = 0;
+                    Interlocked.Exchange(ref _lastAudio, 0);
+                }
+                Interlocked.Exchange(ref _lastSignal, Now);
                 capture.StartRecording();
                 _capture = capture;
                 _release = Release;
                 _deviceId = deviceId;
+                if (outputId is null) _defaultDeviceId = deviceId;
                 _timer = new System.Threading.Timer(_ => Tick(), null, 0, 1000 / Fps);
                 _failing = false;
                 // masterDb was read before StartRecording: reading the endpoint again here could throw into the catch below,
@@ -316,9 +348,23 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
             // walk once a second is enough for that)
             var everySecond = ++_tickCount % Fps == 0;
             if (Now >= Interlocked.Read(ref _wantedUntil) || (everySecond && !Shown())) { Stop(); return; }
-            // loopback stays on the device it was opened on: follow the user to a new default output (speakers to
-            // headphones), or the bars would sit flat while the new device plays
-            if (everySecond && DefaultOutputId() is { } id && id != _deviceId) { Stop("default output changed"); Start(); return; }
+            if (everySecond && DefaultOutputId() is { } id)
+            {
+                if (id != _defaultDeviceId) { Stop("default output changed"); Start(); return; }
+                var silenceMs = Now - Interlocked.Read(ref _lastSignal);
+                if (silenceMs >= 1000 && _deviceId == id && AudibleOutput(_deviceId, id) is { } alternate)
+                {
+                    Stop("default loopback is silent");
+                    Start(alternate);
+                    return;
+                }
+                if (silenceMs >= KeepMs && _deviceId != id)
+                {
+                    Stop("alternate output is silent");
+                    Start();
+                    return;
+                }
+            }
             // WASAPI loopback delivers nothing while the computer is silent: show silence instead of the last sound
             if (Now - Interlocked.Read(ref _lastAudio) > 250) { _frame = new int[Bands]; return; }
             lock (_ring)
@@ -326,7 +372,9 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
                 var start = (_ringPos - FftSize + _ring.Length) % _ring.Length;
                 for (var i = 0; i < FftSize; i++) _last[i] = _ring[(start + i) % _ring.Length];
             }
-            _frame = Analyze(_last, _sampleRate);
+            var frame = Analyze(_last, _sampleRate);
+            _frame = frame;
+            if (frame.Any(level => level > 0)) Interlocked.Exchange(ref _lastSignal, Now);
         }
         catch (Exception ex) { log.LogDebug("spectrum: {Msg}", ex.Message); }
         finally { Interlocked.Exchange(ref _ticking, 0); }
