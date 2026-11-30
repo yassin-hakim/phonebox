@@ -487,7 +487,9 @@ public sealed class AdbReverseTests : IDisposable
             await (Task)ensure.Invoke(first, [CancellationToken.None])!;
             Assert.Equal(1, Calls().Count(c => c == wake)); // plugged in: woken
             FakeAdb(["FAKE1"], "UsbFfs tcp:8765 tcp:8765", null);
-            await first.RemoveOwnRulesAsync(CancellationToken.None); // the stop takes the rule off and notes the phone
+            AppRestart.Requested = true;
+            try { await first.RemoveOwnRulesAsync(CancellationToken.None); } // a deliberate restart notes the phone
+            finally { AppRestart.Requested = false; }
             Assert.Contains("-s FAKE1 reverse --remove tcp:8765", Calls());
             Assert.True(File.Exists(first.HandoffPath));
         }
@@ -508,12 +510,35 @@ public sealed class AdbReverseTests : IDisposable
                 .SetValue(stopping, new[] { "FAKE1" });
             Known(stopping, 30, "FAKE1");
             FakeAdb(["FAKE1"], "UsbFfs tcp:8765 tcp:8765", null);
-            await stopping.RemoveOwnRulesAsync(CancellationToken.None);
+            AppRestart.Requested = true;
+            try { await stopping.RemoveOwnRulesAsync(CancellationToken.None); }
+            finally { AppRestart.Requested = false; }
         }
         FakeAdb(["FAKE1"], "", null);
         using var later = new AdbReverse(new ConfigStore(path), NullLogger<AdbReverse>.Instance);
         later.TakeHandoff(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + AdbReverse.QuietAfterRestartMs + 1);
         await (Task)ensure.Invoke(later, [CancellationToken.None])!;
+        Assert.Equal(2, Calls().Count(c => c == wake));
+    }
+
+    [Fact]
+    public async Task AfterAComputerShutdownTheNextAgentOpensThePhone()
+    {
+        var path = Path.Combine(_dir, "config.json");
+        var fake = FakeAdb(["FAKE1"], "", null);
+        File.WriteAllText(path, JsonSerializer.Serialize(new { adbPath = fake, display = new { homeScreen = false, keepAwake = false, openOnConnect = true } }));
+        const string wake = "-s FAKE1 shell input keyevent KEYCODE_WAKEUP";
+        using (var first = new AdbReverse(new ConfigStore(path), NullLogger<AdbReverse>.Instance))
+        {
+            await Pass(first);
+            FakeAdb(["FAKE1"], "UsbFfs tcp:8765 tcp:8765", null);
+            AppRestart.Requested = false;
+            await first.RemoveOwnRulesAsync(CancellationToken.None);
+            Assert.False(File.Exists(first.HandoffPath));
+        }
+        FakeAdb(["FAKE1"], "", null);
+        using var next = new AdbReverse(new ConfigStore(path), NullLogger<AdbReverse>.Instance);
+        await Pass(next);
         Assert.Equal(2, Calls().Count(c => c == wake));
     }
 

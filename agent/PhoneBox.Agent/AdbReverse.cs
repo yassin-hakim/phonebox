@@ -170,7 +170,9 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         var removed = await Task.WhenAll(phones.Select(d => RemoveOwnedRuleAsync(adb, d, remembered[d], limit.Token)));
         var handedOver = phones.Where((_, index) => removed[index]).ToArray();
         foreach (var d in handedOver) ForgetRule(d);
-        if (handedOver.Length > 0) WriteHandoff(handedOver);
+        // A brief handoff is only for a deliberate agent restart. A Windows shutdown must let the
+        // next login open the phone, even if the machine boots again within the quiet window.
+        if (handedOver.Length > 0 && AppRestart.Requested) WriteHandoff(handedOver);
     }
 
     private bool? RememberedRule(string device)
