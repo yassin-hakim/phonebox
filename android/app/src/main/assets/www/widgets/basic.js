@@ -142,7 +142,8 @@ W.media = {
     let artId = -1, volTimer = 0, volumeRelease = 0;
     img.addEventListener('load', () => { img.classList.add('on'); setArtColor(averageColor(img)); });
     img.addEventListener('error', () => img.classList.remove('on'));
-    box.querySelectorAll('[data-media]').forEach((btn) => btn.addEventListener('click', async () => {
+    const playBtn = q('[data-media="playpause"]');
+    const runMediaAction = async (btn) => {
       haptic();
       const action = btn.dataset.media;
       if (action === 'playpause' && media) {
@@ -158,7 +159,16 @@ W.media = {
         invalidateDeckState();
         emit('tick');
       } catch (_) {}
-    }));
+    };
+    box.querySelectorAll('[data-media]').forEach((btn) => btn.addEventListener('click', () => { void runMediaAction(btn); }));
+    // WebView can cancel the synthesized click when a finger moves slightly before lifting.
+    // Handle a finger press directly and prevent its later click from toggling twice.
+    playBtn.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void runMediaAction(playBtn);
+    }, { passive: false });
     // both the computer and the phone play: a two-sided switch shows which one the widget follows
     q('.m-swap').addEventListener('click', () => { haptic(); setMediaChoice(swapPhone ? 'mac' : 'phone'); });
     // The position bar is a slider. Holding it (touch, mouse) or moving it with the arrow keys shows a bubble with the time

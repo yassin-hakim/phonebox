@@ -475,8 +475,8 @@ body.night #navCard, body.night #navChip { display: none; }
 .ic { width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; transition: transform .12s, background .2s; }
 .ic svg { width: 24px; height: 24px; fill: currentColor; }
 .ic:active { transform: scale(.88); background: var(--card-hi); }
-.ic.play { width: 50px; height: 50px; background: var(--text); color: #0b0d10; }
-.ic.play svg { width: 26px; height: 26px; }
+.ic.play { width: 58px; height: 58px; background: var(--text); color: #0b0d10; touch-action: none; }
+.ic.play svg { width: 30px; height: 30px; }
 .ic.sm { width: 34px; height: 34px; }
 .ic.sm svg { width: 20px; height: 20px; }
 .i-pause, .playing .i-play { display: none; }
