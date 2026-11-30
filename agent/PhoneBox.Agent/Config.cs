@@ -1269,7 +1269,7 @@ public sealed partial class ConfigStore(string path)
             r.Shortcut = string.IsNullOrWhiteSpace(r.Shortcut) ? null : r.Shortcut.Trim();
             if (r.Page is { } page) r.Page = PageId(page);
         }
-        c.Lan.Enabled = false;
+        // Local Wi-Fi is opt-in. Keep the configured choice across restarts.
         c.Updates.Auto = false;
         c.Ping.Host = "";
         c.Steam.Enabled = false;

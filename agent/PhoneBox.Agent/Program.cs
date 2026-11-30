@@ -320,13 +320,13 @@ app.Use(gate.InvokeAsync);
 app.Use(async (ctx, next) =>
 {
     var path = (ctx.Request.Path.Value ?? "").TrimEnd('/').ToLowerInvariant();
-    if (path is "/api/pair" or "/api/lan" or "/api/phone/install" or "/api/phone-mic/setup"
+    if (path is "/api/phone/install" or "/api/phone-mic/setup"
         or "/api/update/apply" or "/api/update/check" or "/api/proxy" or "/api/obs-test"
         or "/api/work/conversation" or "/api/claude/hook" or "/api/codex/hook" or "/api/mqtt/test"
         or "/api/cursor/hook" or "/api/workbuddy/hook" or "/api/settings/shortcut-icon"
         || (path.StartsWith("/api/wake/", StringComparison.Ordinal)
             && (path != "/api/wake/target" || ctx.Connection.LocalPort != usb.Port))
-        || new[] { "/api/pair/", "/api/controls/spotify/", "/api/controls/plex/",
+        || new[] { "/api/controls/spotify/", "/api/controls/plex/",
             "/api/controls/radio-directory/", "/api/controls/obs", "/api/discord", "/api/ha/",
             "/api/immich/", "/api/obs", "/api/approvals" }.Any(prefix => path.StartsWith(prefix, StringComparison.Ordinal)))
     {

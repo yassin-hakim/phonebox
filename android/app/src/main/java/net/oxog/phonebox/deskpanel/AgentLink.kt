@@ -569,7 +569,16 @@ class AgentLink(private val context: Context) {
                      headers: Map<String, String> = emptyMap()): Reply? {
         if (USB_ONLY) return null
         val pc = target ?: activePc() ?: return null
-        val hosts = addresses(pc)
+        // Only connect to a literal address on the phone's current Wi-Fi/Ethernet subnet.
+        // Android can forbid binding to Wi-Fi while a VPN is active, so use normal routing for this local IP.
+        val links = lanLinks()
+        val hosts = addresses(pc).mapNotNull { host ->
+            val parts = host.split('.')
+            if (parts.size != 4 || parts.any { it.isEmpty() || it.length > 3 || it.any { c -> c !in '0'..'9' } }) return@mapNotNull null
+            val octets = parts.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return@mapNotNull null }
+            val address = java.net.InetAddress.getByAddress(octets.map { it.toByte() }.toByteArray()) as java.net.Inet4Address
+            links.firstOrNull { it.contains(address) && networkOwning(it) != null }?.let { host }
+        }
         val token = pc.token
         val pin = pc.id
         val port = pc.port
@@ -586,7 +595,7 @@ class AgentLink(private val context: Context) {
         val order = hosts.indices.sortedBy { if (target == null && it == preferredHost) -1 else it }
         for (i in order) {
             try {
-                val c = URL("https://${hosts[i]}:$port$pathAndQuery").openConnection() as HttpsURLConnection
+                val c = URL("https://${hosts[i]}:$port$pathAndQuery").openConnection(java.net.Proxy.NO_PROXY) as HttpsURLConnection
                 c.sslSocketFactory = f
                 c.hostnameVerifier = PINNED_HOSTNAME_VERIFIER // identity is the pinned certificate
                 c.connectTimeout = 1500
@@ -1032,7 +1041,7 @@ class AgentLink(private val context: Context) {
         /** How many addresses the search tries at a time. */
         const val SEARCH_PROBES = 8
 
-        internal const val USB_ONLY = true
+        internal const val USB_ONLY = false
         private const val USB_PORT = 8765
         private const val USB_BASE = "https://127.0.0.1:$USB_PORT"
         /** The agent sends "state" every second, so a silent connection for this long is dead. */

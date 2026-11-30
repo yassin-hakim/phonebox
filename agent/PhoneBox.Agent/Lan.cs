@@ -7,7 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace PhoneBox.Agent;
 
 /// <summary>
-/// Wi-Fi / Tailscale access. The phone pairs over USB: it receives the PC's addresses, a shared token and
+/// Local Wi-Fi access. The phone pairs over USB: it receives the PC's addresses, a shared token and
 /// the SHA-256 fingerprint of a self-signed TLS certificate. Afterwards it talks HTTPS to the LAN port and
 /// trusts only that exact certificate (pinning), so nobody on the network can read or impersonate the agent.
 /// </summary>
@@ -96,28 +96,52 @@ public static class Lan
         }
     }
 
-    /// <summary>Addresses the phone can try: private LAN IPv4 addresses first, then Tailscale (100.64.0.0/10).</summary>
+    /// <summary>Private LAN IPv4 addresses the phone can try on the same local network.</summary>
     public static IReadOnlyList<string> Addresses()
     {
         var lan = new List<string>();
-        var tailscale = new List<string>();
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
             var desc = ni.Description + " " + ni.Name;
-            var isTailscale = desc.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
+            if (desc.Contains("Tailscale", StringComparison.OrdinalIgnoreCase)) continue;
             var props = ni.GetIPProperties();
             var hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork);
-            if (!isTailscale && ShouldSkipAdapter(desc, hasGateway)) continue;
+            if (ShouldSkipAdapter(desc, hasGateway)) continue;
             foreach (var ua in props.UnicastAddresses)
             {
                 if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                 var b = ua.Address.GetAddressBytes();
-                if (b[0] == 100 && b[1] is >= 64 and <= 127) tailscale.Add(ua.Address.ToString());
-                else if (b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168)) lan.Add(ua.Address.ToString());
+                if (b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168)) lan.Add(ua.Address.ToString());
             }
         }
-        return lan.Concat(tailscale).Distinct().ToList();
+        return lan.Distinct().ToList();
+    }
+
+    /// <summary>Allow the Wi-Fi listener only from a private address on an active physical LAN subnet.</summary>
+    public static bool IsSameLocalSubnet(IPAddress? remote)
+    {
+        if (remote is null || remote.AddressFamily != AddressFamily.InterNetwork) return false;
+        var bytes = remote.GetAddressBytes();
+        if (!(bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+              || (bytes[0] == 192 && bytes[1] == 168))) return false;
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            var desc = ni.Description + " " + ni.Name;
+            if (desc.Contains("Tailscale", StringComparison.OrdinalIgnoreCase)) continue;
+            var props = ni.GetIPProperties();
+            if (ShouldSkipAdapter(desc, props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork))) continue;
+            foreach (var local in props.UnicastAddresses)
+            {
+                if (local.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                var address = local.Address.GetAddressBytes();
+                var mask = local.IPv4Mask?.GetAddressBytes();
+                if (mask is null || mask.Length != 4) continue;
+                if (Enumerable.Range(0, 4).All(i => (address[i] & mask[i]) == (bytes[i] & mask[i]))) return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

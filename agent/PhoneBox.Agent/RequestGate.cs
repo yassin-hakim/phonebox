@@ -75,6 +75,12 @@ internal sealed class RequestGate(int localPort, string[] sameOrigins, UsbLink u
         }
         else if (lanPort is { } wifi && ctx.Connection.LocalPort == wifi && ctx.Request.IsHttps)
         {
+            // A paired key is only usable from the PC's physical LAN, never Tailscale or the internet.
+            if (!Lan.IsSameLocalSubnet(ctx.Connection.RemoteIpAddress))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
             // The phone's key opens the panel API; the separate webhook key opens only the webhook endpoints, in a header
             // or, for senders that cannot set headers, in ?token= (URLs end up in logs, so it must not be the phone's key).
             var lan = config.Get().Lan;
