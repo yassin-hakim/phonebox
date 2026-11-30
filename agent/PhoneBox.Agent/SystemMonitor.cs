@@ -23,7 +23,7 @@ public sealed record DiskInfo(string Name, double UsedGb, double TotalGb);
 
 public sealed record PcSnapshot(double? Cpu, double? CpuTemp, string CpuName, double RamUsedGb, double RamTotalGb,
     GpuInfo? Gpu, double NetDownBps, double NetUpBps, IReadOnlyList<DiskInfo> Disks, long UptimeSec,
-    IReadOnlyList<GpuInfo>? Gpus = null, double? CpuPower = null, long Seq = 0, string? RunId = null);
+    IReadOnlyList<GpuInfo>? Gpus = null, double? CpuPower = null, long Seq = 0, string? RunId = null, double? CpuClock = null);
 
 /// <summary>Samples CPU, RAM, network, disk and GPU metrics once a second.</summary>
 public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStore? config = null) : BackgroundService
@@ -37,6 +37,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
     private volatile IReadOnlyList<GpuInfo>? _nvidia, _lhmGpus, _osGpus;
     private double? _cpuTemp;
     private double? _cpuPower; // package watts: LibreHardwareMonitor on Windows, RAPL on Linux; none on macOS
+    private double? _cpuClock = null;
     private double? _appleGpuTemp = null; // macOS: the GPU's temperature from the SMC (stays null on Windows), added to the ioreg GPU
     private IReadOnlyList<DiskInfo> _disks = [];
     // counts samples, so the panel can tell a new one from the same one sent again (with a media or volume change)
@@ -98,7 +99,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 Disks: _disks,
                 UptimeSec: Environment.TickCount64 / 1000,
                 Gpus: gpus,
-                CpuPower: _cpuPower));
+                CpuPower: _cpuPower,
+                CpuClock: _cpuClock));
         }
     }
 
@@ -455,6 +457,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                     throw new JsonException("LibreHardwareMonitor sensor tree is missing.");
                 _cpuTemp = FindCpuTemp(doc.RootElement);
                 _cpuPower = FindCpuPower(doc.RootElement);
+                _cpuClock = FindCpuClock(doc.RootElement);
                 failures = 0;
                 _lhmStatus = "connected";
                 try { _lhmGpus = Gpus.ParseLhm(doc.RootElement); }
@@ -482,6 +485,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
     {
         _cpuTemp = null;
         _cpuPower = null;
+        _cpuClock = null;
         _lhmGpus = null;
         _lhmStatus = status;
     }
@@ -541,6 +545,29 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             return null;
         }
         return Visit(root, false);
+    }
+
+    /// <summary>Mean of the reported CPU core clocks in MHz. Bus and effective clocks are separate readings.</summary>
+    internal static double? FindCpuClock(JsonElement root)
+    {
+        var count = 0;
+        double mean = 0;
+        void Visit(JsonElement node, bool inCpu)
+        {
+            if (node.ValueKind != JsonValueKind.Object) return;
+            inCpu = inCpu || IsCpuNode(node);
+            if (inCpu && StrProp(node, "Text") is { } name && CoreSensor().IsMatch(name) &&
+                StrProp(node, "Type") is null or "Clock" && StrProp(node, "Value") is { } value &&
+                Gpus.ParseLhmValue(value, "Clock") is { Kind: "clock", Value: > 0 } clock && double.IsFinite(clock.Value))
+            {
+                count++;
+                mean += (clock.Value - mean) / count;
+            }
+            if (node.TryGetProperty("Children", out var kids) && kids.ValueKind == JsonValueKind.Array)
+                foreach (var k in kids.EnumerateArray()) Visit(k, inCpu);
+        }
+        Visit(root, false);
+        return count == 0 ? null : mean;
     }
 
     /// <summary>A string property of an object node; null when it is missing or not a string.</summary>

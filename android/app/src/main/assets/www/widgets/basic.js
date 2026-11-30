@@ -335,12 +335,18 @@ W.thermals = {
   needs: ['state'],
   create(box) {
     const readings = [];
-    for (const [label, prefix] of [['CPU', 'cpu'], ['GPU', 'gpu']]) {
-      const column = h('div', `thermal-column thermal-${prefix}`, h('div', 't-label', tp(label)));
-      for (const [caption, suffix] of [['Temperature', 'temp'], ['Power', 'power']]) {
+    const columns = [
+      ['CPU', 'cpu', [['Temperature', METRICS.cputemp], ['Power', METRICS.cpupower],
+        ['Core clock', { unit: 'MHz', val: (s) => s.pc?.cpuClock }]]],
+      ['GPU', 'gpu', [['Temperature', METRICS.gputemp], ['Power', METRICS.gpupower],
+        ['Core clock', METRICS.gpuclock], ['VRAM clock', { unit: 'MHz', val: (s) => gpusOf(s)[0]?.memClock }]]],
+    ];
+    for (const [label, kind, sensors] of columns) {
+      const column = h('div', `thermal-column thermal-${kind}`, h('div', 't-label', tp(label)));
+      for (const [caption, metric] of sensors) {
         const value = h('bdi', 'thermal-value', '—');
         column.append(h('div', 'thermal-row', h('span', null, tp(caption)), value));
-        readings.push([METRICS[prefix + suffix], value]);
+        readings.push([metric, value]);
       }
       box.append(column);
     }

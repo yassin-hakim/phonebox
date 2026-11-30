@@ -517,7 +517,7 @@ body.offline .w-media.phone-song .offline-msg { display: none; }
 /* ---------- metric tile ---------- */
 .w-stat { padding: clamp(5px, 9cqh, 10px) clamp(8px, 6cqw, 12px); }
 .w-thermals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: clamp(8px, 4cqw, 22px); padding: clamp(6px, 8cqh, 14px); }
-.thermal-column { display: grid; grid-template-rows: auto 1fr 1fr; align-items: center; gap: 2px; }
+.thermal-column { display: grid; grid-template-rows: auto repeat(4, minmax(0, 1fr)); align-items: center; gap: 2px; }
 .thermal-cpu { --c: var(--cpu); }
 .thermal-gpu { --c: var(--gpu); }
 .thermal-row { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; color: var(--muted); font-size: clamp(9px, 6cqh, 13px); }
