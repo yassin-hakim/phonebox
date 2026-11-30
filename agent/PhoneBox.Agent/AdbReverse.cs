@@ -718,8 +718,15 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         // Some Windows ADB versions omit the usb label. -d still selects only a physical USB device.
         if (devices.Length == 0 && rows.Length > 0)
         {
-            var physical = (await Adb(adb, ["-d", "get-serialno"], ct, anyExit: true)).Trim();
+            var physical = (await Adb(adb, ["-d", "get-serialno"], ct, anyExit: true, errorOnFailure: true)).Trim();
             devices = rows.Where(parts => parts[0] == physical).Select(parts => parts[0]).ToArray();
+            // Windows ADB can omit every usb: field. With two USB phones, -d is ambiguous; the
+            // owner's explicitly selected phone is still safe to use when it is in that device list.
+            if (devices.Length == 0 && physical.Contains("more than one USB device", StringComparison.OrdinalIgnoreCase)
+                && cfg.Get().DeviceSerial is { Length: > 0 } selected
+                && System.Text.RegularExpressions.Regex.IsMatch(selected, "^[A-Za-z0-9]{6,}$")
+                && rows.Any(parts => parts[0] == selected))
+                devices = [selected];
         }
         // Explicitly select a local emulator for offline verification.
         if (Environment.GetEnvironmentVariable("PHONEBOX_LOCAL_TEST_EMULATOR") is { } emulator &&
@@ -1068,14 +1075,15 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         RunAdb(new ProcessStartInfo(adb, args), ct, anyExit);
 
     /// <summary>The same with each argument kept separate (a serial is passed as it is).</summary>
-    internal static Task<string> Adb(string adb, IEnumerable<string> args, CancellationToken ct, bool anyExit = false)
+    internal static Task<string> Adb(string adb, IEnumerable<string> args, CancellationToken ct, bool anyExit = false,
+        bool errorOnFailure = false)
     {
         var psi = new ProcessStartInfo(adb);
         foreach (var a in args) psi.ArgumentList.Add(a);
-        return RunAdb(psi, ct, anyExit);
+        return RunAdb(psi, ct, anyExit, errorOnFailure);
     }
 
-    private static async Task<string> RunAdb(ProcessStartInfo psi, CancellationToken ct, bool anyExit)
+    private static async Task<string> RunAdb(ProcessStartInfo psi, CancellationToken ct, bool anyExit, bool errorOnFailure = false)
     {
         if (SessionEnding) throw new OperationCanceledException("the session is ending");
         psi.Environment.Remove("ADB_SERVER_SOCKET");
@@ -1087,7 +1095,7 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         psi.WorkingDirectory = AppPaths.NeutralCwd;
         var result = await ToolProcess.RunAsync(psi, TimeSpan.FromSeconds(8), ct);
         if (result.ExitCode != 0 && !anyExit) throw new IOException($"ADB exited with code {result.ExitCode}");
-        return result.Output;
+        return errorOnFailure && result.ExitCode != 0 ? result.Error : result.Output;
     }
 }
 

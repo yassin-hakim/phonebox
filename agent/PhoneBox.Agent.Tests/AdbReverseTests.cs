@@ -25,7 +25,7 @@ public sealed class AdbReverseTests : IDisposable
     /// refuses it (an error line, exit code 1).</summary>
     private string FakeAdb(string[] devices, string reverseList, string? homeRefused, bool installed = true,
         string? reverseRefused = null, string? usbKey = null, string? appVersion = null, bool ownsProvider = true, int? sdk = null,
-        string? transportId = null, string? reverseSet = null, string stayOn = "3")
+        string? transportId = null, string? reverseSet = null, string stayOn = "3", bool omitUsbLabel = false)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -33,7 +33,9 @@ public sealed class AdbReverseTests : IDisposable
             File.WriteAllText(cmd, string.Join("\r\n",
                 "@echo off",
                 WinLog,
-                "if \"%1\"==\"devices\" if \"%2\"==\"-l\" (echo List of devices attached" + string.Concat(devices.Select(d => "& echo " + d + "    device usb:1-1 product:x model:y device:z" + (transportId is null ? "" : " transport_id:" + transportId))) + "& exit /b 0)",
+                "if \"%1\"==\"devices\" if \"%2\"==\"-l\" (echo List of devices attached" + string.Concat(devices.Select(d => "& echo " + d + "    device" + (omitUsbLabel ? "" : " usb:1-1") + " product:x model:y device:z" + (transportId is null ? "" : " transport_id:" + transportId))) + "& exit /b 0)",
+                "if \"%1\"==\"-d\" if \"%2\"==\"get-serialno\" (" + (devices.Length == 1
+                    ? "echo " + devices[0] + "& exit /b 0" : "echo error: more than one USB device 1>&2& exit /b 1") + ")",
                 "if \"%1\"==\"devices\" (echo List of devices attached" + string.Concat(devices.Select(d => "& echo " + d + "\tdevice")) + "& exit /b 0)",
                 "if \"%2\"==\"" + reverseRefused + "\" if \"%3\"==\"reverse\" if \"%4\"==\"--list\" (exit /b 1)",
                 "if \"%3\"==\"reverse\" if \"%4\"==\"tcp:8765\" " + (reverseSet switch { "hang" => "goto hold", "fail" => "(exit /b 1)", _ => "(exit /b 0)" }),
@@ -56,7 +58,9 @@ public sealed class AdbReverseTests : IDisposable
         File.WriteAllText(sh, string.Join("\n",
             "#!/bin/sh",
             "echo \"$*\" >> \"$(dirname \"$0\")/calls.log\"",
-            "if [ \"$1\" = devices ] && [ \"$2\" = -l ]; then printf 'List of devices attached\\n" + string.Concat(devices.Select(d => d + "    device usb:1-1 product:x model:y device:z" + (transportId is null ? "" : " transport_id:" + transportId) + "\\n")) + "'; exit 0; fi",
+            "if [ \"$1\" = devices ] && [ \"$2\" = -l ]; then printf 'List of devices attached\\n" + string.Concat(devices.Select(d => d + "    device" + (omitUsbLabel ? "" : " usb:1-1") + " product:x model:y device:z" + (transportId is null ? "" : " transport_id:" + transportId) + "\\n")) + "'; exit 0; fi",
+            "if [ \"$1\" = -d ] && [ \"$2\" = get-serialno ]; then " + (devices.Length == 1
+                ? "echo '" + devices[0] + "'; exit 0; fi" : "echo 'error: more than one USB device' >&2; exit 1; fi"),
             "if [ \"$1\" = devices ]; then printf 'List of devices attached\\n" + string.Concat(devices.Select(d => d + "\\tdevice\\n")) + "'; exit 0; fi",
             "if [ \"$2\" = '" + reverseRefused + "' ] && [ \"$3\" = reverse ] && [ \"$4\" = --list ]; then exit 1; fi",
             "if [ \"$3\" = reverse ] && [ \"$4\" = tcp:8765 ]; then " + (reverseSet switch
@@ -116,6 +120,20 @@ public sealed class AdbReverseTests : IDisposable
         Assert.Equal(["devices"], Calls());
         using var writer = new FileStream(CallLog, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
         Assert.Equal(["devices"], Calls());
+    }
+
+    [Fact]
+    public async Task SelectedUsbPhoneSurvivesTwoDevicesWithoutUsbLabels()
+    {
+        var fake = FakeAdb(["FAKE01", "FAKE02"], "", null, omitUsbLabel: true);
+        var path = Path.Combine(_dir, "config.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new { adbPath = fake, deviceSerial = "FAKE01",
+            display = new { homeScreen = false, keepAwake = false, openOnConnect = false } }));
+        using var adb = new AdbReverse(new ConfigStore(path), NullLogger<AdbReverse>.Instance);
+        await Pass(adb);
+        Assert.Equal("FAKE01", adb.Devices);
+        Assert.Contains("-s FAKE01 reverse tcp:8765 tcp:8765", Calls());
+        Assert.DoesNotContain("-s FAKE02 reverse tcp:8765 tcp:8765", Calls());
     }
 
     [Theory]
