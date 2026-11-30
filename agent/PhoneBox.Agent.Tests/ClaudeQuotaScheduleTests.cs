@@ -44,6 +44,32 @@ public sealed class ClaudeQuotaScheduleTests : IDisposable
     private static QuotaProvider Claude(QuotaMonitor agent) => Assert.Single(agent.Snapshot(), p => p.Id == "claude");
 
     [Fact]
+    public void ClaudeQuotaTransportDoesNotForwardThroughRedirectsOrProxies()
+    {
+        using var transport = QuotaMonitor.CreateClaudeQuotaTransport();
+        Assert.False(transport.AllowAutoRedirect);
+        Assert.False(transport.UseProxy);
+        Assert.False(transport.UseCookies);
+        Assert.Null(transport.Credentials);
+        Assert.Null(transport.ActivityHeadersPropagator);
+    }
+
+    [Theory]
+    [InlineData("30000", "Extra credits · Used $212.43 of $300.00")]
+    [InlineData("null", "Extra credits · Used $212.43")]
+    public async Task ClaudeCreditsDisplayTheSpendInDollars(string limit, string expected)
+    {
+        SignIn("token-1", _t0 + 3_600_000);
+        var response = Usage[..^1] + $$$""", "extra_usage":{"is_enabled":true,"used_credits":21243,"monthly_limit":{{{limit}}},"currency":"USD"}}""";
+        _api.Respond(HttpStatusCode.OK, response);
+        var agent = Agent();
+
+        await agent.ClaudeTickAsync(_t0, default);
+
+        Assert.Equal(expected, Claude(agent).Extra);
+    }
+
+    [Fact]
     public async Task ExtraCredentialDirsGetACardEachAndAMissingOneSaysSo()
     {
         var work = Directory.CreateDirectory(Path.Combine(_dir, "work")).FullName;
@@ -663,7 +689,9 @@ public sealed class ClaudeQuotaScheduleTests : IDisposable
             Calls++;
             LastToken = request.Headers.Authorization?.Parameter;
             OnSend?.Invoke();
+            Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("https://api.anthropic.com/api/oauth/usage", request.RequestUri!.ToString());
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             return Task.FromResult(_next());
         }
     }

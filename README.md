@@ -2,6 +2,16 @@
 
 <h1 align="center">PhoneBox</h1>
 
+## USB-only fork
+
+This branch is based on upstream `0.10.2` and uses authenticated USB for the Android panel. It disables LAN access, automatic updates, and external integrations. Local Claude Code hooks report session status, attention alerts, and available quota readings. On Windows, the agent can also show the last usage reading saved by Claude Desktop.
+
+The **CPU and GPU sensors** widget shows temperatures and power when the hardware reports them. On Windows, CPU sensor readings use LibreHardwareMonitor's local web server, and **Now playing** uses the PC audio spectrum to animate the cover art during playback. The Claude quota card shows extra-credit spend and its limit when Anthropic reports them.
+
+To enable background Claude quota checks on Windows, set `anthropicQuota` to `true` inside the `claude` object in `%APPDATA%\PhoneBox\config.json`. The agent uses an existing Claude Code sign-in to make a GET request to `https://api.anthropic.com/api/oauth/usage` every three minutes after a successful check. The access token goes only to that endpoint, and the panel receives the quota data over USB. Claude Code manages token renewal.
+
+The demo, downloads, and general documentation below are from upstream. Use this fork's source for the USB-only build.
+
 <p align="center">
   <b>English</b> ·
   <a href="docs/README.tr.md">Türkçe</a> ·

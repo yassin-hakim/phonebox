@@ -99,7 +99,7 @@ public sealed class LlamaSwapMonitor(ConfigStore config, ILogger<LlamaSwapMonito
     private static HttpClient NewHttpClient(HttpMessageHandler? handler, bool infinite = false)
     {
         var owner = handler is null ? new SocketsHttpHandler { AllowAutoRedirect = false } : null;
-        var http = new HttpClient(handler ?? owner!) { Timeout = infinite ? System.Threading.Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(8) };
+        var http = new LocalOnlyHttpClient(handler ?? owner!) { Timeout = infinite ? System.Threading.Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(8) };
         http.MaxResponseContentBufferSize = MaxBodyBytes;
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PhoneBox/" + AppPaths.Version);
         return http;

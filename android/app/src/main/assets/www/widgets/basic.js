@@ -4,6 +4,7 @@ import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
 import { parseWidgets } from './stack.js';
 import { every } from './helpers.js';
+import { watchSpectrum } from './spectrum.js';
 
 function bindProcessLink(box, sortTarget) {
   if (!hasProcessesPage()) return;
@@ -108,11 +109,29 @@ W.forecast = {
 };
 
 W.media = {
-  needs: ['state', 'fast', 'media'], // 'media': the agent reads the players every second while this is on screen
-  create(box) {
+  needs: ['state', 'fast', 'media', 'spectrum'], // 'media': the agent reads the players every second while this is on screen
+  create(box, ctx) {
     box.innerHTML = mediaHtml();
     const q = (s) => box.querySelector(s);
     const img = q('.art'), vol = q('.volr');
+    const bars = Array.from({ length: 12 }, () => h('i'));
+    const visualizer = h('div', 'm-visualizer', ...bars);
+    visualizer.hidden = true;
+    visualizer.setAttribute('aria-hidden', 'true');
+    q('.art-wrap').append(visualizer);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const spectrum = watchSpectrum(box, ctx.page, () => media?.playing && !media.phone && !reducedMotion.matches);
+    const paintSpectrum = () => {
+      const bands = D.spectrum;
+      visualizer.hidden = !spectrum.visible() || !bands?.length || Date.now() - D.spectrumAt > 600;
+      if (visualizer.hidden) return;
+      bars.forEach((bar, i) => {
+        const start = Math.floor(i * bands.length / bars.length);
+        const end = Math.max(start + 1, Math.floor((i + 1) * bands.length / bars.length));
+        const peak = Math.max(0, ...bands.slice(start, end));
+        bar.style.transform = `scaleY(${Math.max(.06, Math.min(1, peak / 100))})`;
+      });
+    };
     const sourceIcon = q('.m-source-icon');
     const sourceIcons = {
       YouTube: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="4" width="22" height="16" rx="5" fill="#ff0033"/><path d="m10 8 6 4-6 4z" fill="#fff"/></svg>',
@@ -235,6 +254,8 @@ W.media = {
 
     return {
       update(kind) {
+        if (kind === 'spectrum') { paintSpectrum(); return; }
+        if (!visualizer.hidden && (!spectrum.visible() || Date.now() - D.spectrumAt > 600)) visualizer.hidden = true;
         if (scrub && scrub.key !== trackKey()) endScrub(false); // the song changed under the finger
         if (kind === 'fast') {
           if (!media || scrub) return; // while the bar is held it shows the chosen time, not the song's
@@ -305,7 +326,31 @@ W.media = {
           else { img.classList.remove('on'); setArtColor(null); }
         }
       },
-      destroy() { endScrub(false); cancelVolumeDrag(); },
+      destroy() { spectrum.stop(); endScrub(false); cancelVolumeDrag(); },
+    };
+  },
+};
+
+W.thermals = {
+  needs: ['state'],
+  create(box) {
+    const readings = [];
+    for (const [label, prefix] of [['CPU', 'cpu'], ['GPU', 'gpu']]) {
+      const column = h('div', `thermal-column thermal-${prefix}`, h('div', 't-label', tp(label)));
+      for (const [caption, suffix] of [['Temperature', 'temp'], ['Power', 'power']]) {
+        const value = h('bdi', 'thermal-value', '—');
+        column.append(h('div', 'thermal-row', h('span', null, tp(caption)), value));
+        readings.push([METRICS[prefix + suffix], value]);
+      }
+      box.append(column);
+    }
+    return {
+      update() {
+        for (const [metric, value] of readings) {
+          const [number, unit] = metricText(metric, D.state || {});
+          value.textContent = number === '—' ? number : `${number} ${unit}`;
+        }
+      },
     };
   },
 };
@@ -605,7 +650,12 @@ W.quotas = {
           if (c.lastInput != null && c.contextWindow) details.append(h('div', 'q-detail q-breakdown', tpv('Last input {n} / {max} context window', { n: tokens(c.lastInput), max: tokens(c.contextWindow) })));
           if (details.childNodes.length) card.append(details);
         }
-        card.append(h('div', 'q-foot', h('span', p.extra?.startsWith('Limit reached') ? 'q-alert' : null, quotaText(p.extra) || ''), p.error ? h('span', 'q-err', p.error) : h('span')));
+        const extra = quotaText(p.extra) || '';
+        const hasCredits = p.id.split('@')[0] === 'claude' && p.extra?.startsWith('Extra credits · ');
+        if (hasCredits) card.append(h('div', 'q-credit', extra));
+        if ((!hasCredits && extra) || p.error) card.append(h('div', 'q-foot',
+          h('span', p.extra?.startsWith('Limit reached') ? 'q-alert' : null, hasCredits ? '' : extra),
+          p.error ? h('span', 'q-err', p.error) : null));
 
         grid.appendChild(card);
       }
@@ -678,7 +728,7 @@ W.sessions = {
   create(box) {
     const sum = h('span', 'w-sum');
     const list = h('div', 's-list', h('div', 'empty', t('sess.waitingData')));
-    box.append(h('div', 'w-head', h('span', 's-label', t('w.sessions')), sum), list);
+    box.append(h('div', 'w-head', h('span', 's-label', tp('Claude Code sessions')), sum), list);
     box.style.setProperty('--c', '#d97757');
     const tokens = (n) => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     const statusText = (s) => s.status === 'busy' ? t('sess.working') : s.status === 'waiting' ? t('sess.waiting') : s.status === 'shell' ? t('sess.shell') : s.status === 'completed' ? t('sess.completed') : s.status === 'failed' ? t('sess.failed') : s.status === 'stopped' ? t('sess.stopped') : s.status === 'unknown' ? tp('unknown') : s.outcome === 'completed' ? t('sess.completed') : s.outcome === 'failed' ? t('sess.failed') : s.outcome === 'aborted' ? t('sess.aborted') : t('sess.idle');
@@ -845,7 +895,7 @@ W.sessions = {
     };
     return {
       update() {
-        const sessions = D.work?.sessions;
+        const sessions = D.work?.sessions?.filter((session) => session.tool === 'claude');
         if (!sessions) return;
         const counts = { waiting: 0, busy: 0, shell: 0, idle: 0 };
         sessions.forEach((s) => (counts[s.status] = (counts[s.status] || 0) + 1));
@@ -878,7 +928,7 @@ W.sessions = {
           row.type = 'button';
           row.addEventListener('click', () => openDetails(s));
           return row;
-        }) : [h('div', 'empty', t('w.noAiSessions'))];
+        }) : [h('div', 'empty', tp('No Claude Code sessions open'))];
         list.replaceChildren(...rows);
       },
     };

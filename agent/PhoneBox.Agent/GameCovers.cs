@@ -60,7 +60,7 @@ public sealed class GameCovers : IDisposable
         _now = now ?? (() => DateTimeOffset.UtcNow);
         _wanted = wanted ?? (() => true);
         _pauseMs = pauseMs;
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10), AllowAutoRedirect = false })
+        _http = new LocalOnlyHttpClient(handler ?? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10), AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15),
             MaxResponseContentBufferSize = MaxArtBytes,

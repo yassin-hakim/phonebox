@@ -62,7 +62,7 @@ class AgentLink(private val context: Context) {
         }
     }
 
-    @Volatile private var pcs: List<Pc> = loadPcs()
+    @Volatile private var pcs: List<Pc> = if (USB_ONLY) emptyList() else loadPcs()
     @Volatile private var activeId: String? = prefs.getString("active", null)
 
     private fun loadPcs(): List<Pc> {
@@ -208,7 +208,7 @@ class AgentLink(private val context: Context) {
      * [SearchBackOff] allows it (45 s after the previous search, up to 10 minutes after repeated misses).
      */
     private fun maybeDiscover(pc: Pc) {
-        if (!searchesAutomatically || !autoSearch) return
+        if (USB_ONLY || !searchesAutomatically || !autoSearch) return
         startSearch(pc, automatic = true)
     }
 
@@ -219,6 +219,7 @@ class AgentLink(private val context: Context) {
      * call it off the main thread.
      */
     fun discover(id: String): String? {
+        if (USB_ONLY) return null
         val pc = pcs.firstOrNull { it.id == id } ?: return null
         // a few turns at most: an automatic search for another computer may start again in between
         repeat(3) {
@@ -541,8 +542,9 @@ class AgentLink(private val context: Context) {
     private fun usbConnection(pathAndQuery: String, pin: String? = UsbKey.pin(context)): HttpURLConnection {
         if (pin == null) throw java.io.IOException("no USB pin yet")
         val f = usbFactoryFor(pin)
-        return (URL("$USB_BASE$pathAndQuery").openConnection() as HttpsURLConnection).apply {
+        return (URL("$USB_BASE$pathAndQuery").openConnection(java.net.Proxy.NO_PROXY) as HttpsURLConnection).apply {
             sslSocketFactory = f
+            instanceFollowRedirects = false
             hostnameVerifier = PINNED_HOSTNAME_VERIFIER // identity is the pinned certificate
             setRequestProperty("Authorization", "Bearer ${UsbKey.get(context)}")
         }
@@ -554,6 +556,7 @@ class AgentLink(private val context: Context) {
     /** Over Wi-Fi to the active computer, or to [target] when a caller must reach one particular computer. */
     private fun wifi(method: String, pathAndQuery: String, readTimeout: Int, body: ByteArray?, contentType: String?, target: Pc? = null,
                      headers: Map<String, String> = emptyMap()): Reply? {
+        if (USB_ONLY) return null
         val pc = target ?: activePc() ?: return null
         val hosts = addresses(pc)
         val token = pc.token
@@ -726,6 +729,7 @@ class AgentLink(private val context: Context) {
      * once it is queued.
      */
     fun wake(id: String): Boolean {
+        if (USB_ONLY) return false
         val pc = pcs.firstOrNull { it.id == id } ?: return false
         val macs = pc.macs.mapNotNull { WakePacket.parseMac(it) }
         val targets = wakeTargets(pc)
@@ -903,6 +907,7 @@ class AgentLink(private val context: Context) {
      * phone's language.
      */
     fun claim(link: PairLink): PairFailure? {
+        if (USB_ONLY) return PairFailure.Unreachable(link.pc, link.hosts)
         val pinned = pinnedFactory(link.fingerprint)
         var problem: PairFailure = PairFailure.Unreachable(link.pc, link.hosts)
         for (host in link.hosts) {
@@ -983,6 +988,7 @@ class AgentLink(private val context: Context) {
         /** How many addresses the search tries at a time. */
         const val SEARCH_PROBES = 8
 
+        internal const val USB_ONLY = true
         private const val USB_PORT = 8765
         private const val USB_BASE = "https://127.0.0.1:$USB_PORT"
         /** The agent sends "state" every second, so a silent connection for this long is dead. */

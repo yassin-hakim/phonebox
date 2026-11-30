@@ -32,21 +32,27 @@ function frame(d) {
 }
 window.addEventListener('phonebox-spectrum', (e) => frame(e.detail));
 
-// Every mounted Spectrum bars widget, with its page. A widget counts as on screen only while it is really visible:
+// Every mounted spectrum consumer, with its page. A widget counts as on screen only while it is really visible:
 // not under the night screen, on the current page, and not in a Smart Stack card that is not showing. Mounted is not
 // enough: neighbouring pages and hidden stack cards stay mounted, and asking for them would keep the agent capturing.
 // Nor is a panel nobody can see (idle(): screen off, another app in front, a hidden tab).
-const mountedBars = new Set();
-const shows = (m) => !idle() && !document.body.classList.contains('night')
+const spectrumViews = new Set();
+const shows = (m) => m.enabled() && !idle() && !document.body.classList.contains('night')
   && m.box.isConnected && pages[curPage] === m.page && !m.box.closest('.stack-item:not(.active)');
-const onScreen = () => [...mountedBars].some(shows);
+const onScreen = () => [...spectrumViews].some(shows);
+
+export function watchSpectrum(box, page, enabled = () => true) {
+  const view = { box, page, enabled };
+  spectrumViews.add(view);
+  return { visible: () => shows(view), stop: () => spectrumViews.delete(view) };
+}
 
 // Keep the agent capturing while a visualizer is on screen (it stops by itself a few seconds after the last request),
 // and poll the frames when there is no live stream (desktop live preview, or the stream is reconnecting).
 // Fast only while polling frames; otherwise a slow check, so a panel without a visualizer barely notices this.
 async function keepAlive() {
   let fast = false;
-  for (const m of mountedBars) if (!m.box.isConnected) mountedBars.delete(m);
+  for (const m of spectrumViews) if (!m.box.isConnected) spectrumViews.delete(m);
   if (onScreen()) {
     const stream = streaming();
     fast = !stream;
@@ -79,8 +85,7 @@ W.spectrum = {
   needs: ['spectrum'],
   create(box, ctx) {
     const o = ctx.o;
-    const me = { box, page: ctx.page };
-    mountedBars.add(me);
+    const spectrum = watchSpectrum(box, ctx.page);
     const bars =Math.max(4, Math.min(48, Math.round(+o.bars || 24)));
     const style = PALETTES[o.style] ? o.style : (o.style === 'single' || o.style === 'album' ? o.style : 'classic');
     const color = /^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : '#2dd4bf';
@@ -164,7 +169,7 @@ W.spectrum = {
       if (!box.isConnected) return;
       // neighbouring pages stay mounted and still get frames meant for the page on screen: an instance that is not
       // showing stops its loop and starts flat when it shows again (the next frame's update() kicks it)
-      if (!shows(me)) { level.fill(0); peak.fill(0); target.fill(0); last = 0; draw(); return; }
+      if (!spectrum.visible()) { level.fill(0); peak.fill(0); target.fill(0); last = 0; draw(); return; }
       const dt = last ? Math.min(0.1, (t - last) / 1000) : 0;
       last = t;
       let moving = false;
@@ -180,7 +185,7 @@ W.spectrum = {
       if (moving || Date.now() - (D.spectrumAt || 0) < 600) raf = requestAnimationFrame(step);
       else last = 0;
     };
-    const kick = () => { if (!raf && shows(me)) raf = requestAnimationFrame(step); };
+    const kick = () => { if (!raf && spectrum.visible()) raf = requestAnimationFrame(step); };
 
     // the hint only while nothing arrives; it also says when the agent cannot capture (not Windows, or Linux with the switch off) or refuses to
     // (live preview of a page that is not saved yet: capture only runs for a widget on an enabled, saved page)
@@ -207,6 +212,7 @@ W.spectrum = {
         msg.hidden = true;
         kick();
       },
+      destroy() { spectrum.stop(); clearInterval(hint); cancelAnimationFrame(raf); },
     };
   },
 };

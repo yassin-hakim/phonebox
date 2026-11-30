@@ -170,13 +170,12 @@ public sealed class BridgeGateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheWifiPortWithThePairedKeyIsAccepted()
+    public async Task AConfiguredWifiPortStillRefusesThePairedKey()
     {
-        Assert.Equal(HttpStatusCode.OK, await Post("wifi", WifiKey, "over Wi-Fi"));
-        Assert.Equal("over Wi-Fi", _pb.Text);
+        Assert.Equal(HttpStatusCode.Forbidden, await Post("wifi", WifiKey, "over Wi-Fi"));
+        Assert.Equal(0, _pb.Writes);
         using var res = await OpenStream("wifi", WifiKey);
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        Assert.Equal("text/event-stream", res.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
     }
 
     [Theory]
@@ -221,22 +220,12 @@ public sealed class BridgeGateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AWifiStreamEndsWhenANewWifiKeyIsMade()
+    public async Task RotatingAWifiKeyDoesNotEnableWifi()
     {
-        using var res = await OpenStream("wifi", WifiKey);
-        await Opened(res);
-        WriteConfig(wifiOn: true, wifiKey: "a-new-key-0123456789abcdef0123456789abcd", clipboard: true);
-        var text = await UntilEnded(res);
-        Assert.StartsWith(BridgeApi.PingFrame, text);
-    }
-
-    [Fact]
-    public async Task AWifiStreamEndsWhenWifiIsTurnedOff()
-    {
-        using var res = await OpenStream("wifi", WifiKey);
-        await Opened(res);
-        WriteConfig(wifiOn: false, wifiKey: WifiKey, clipboard: true);
-        await UntilEnded(res);
+        const string rotated = "a-new-key-0123456789abcdef0123456789abcd";
+        WriteConfig(wifiOn: true, wifiKey: rotated, clipboard: true);
+        using var res = await OpenStream("wifi", rotated);
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
     }
 
     [Fact]
@@ -251,7 +240,7 @@ public sealed class BridgeGateTests : IAsyncLifetime
     [Fact]
     public async Task AStreamWithAValidKeyStaysOpenAndHearsTheMac()
     {
-        using var res = await OpenStream("wifi", WifiKey);
+        using var res = await OpenStream("usb", UsbKey);
         await Opened(res);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         await using var body = await res.Content.ReadAsStreamAsync(timeout.Token);
