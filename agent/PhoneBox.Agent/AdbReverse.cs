@@ -513,9 +513,8 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
     }
 
     /// <summary>
-    /// Lights a phone only the first time this agent process sees it, and only while standby is on. With
-    /// standby off nothing here touches the phone; it is still remembered, so turning standby on later does
-    /// not wake a panel that is already running.
+    /// Opens a connected phone once when this agent process starts, even if its adb reverse rule
+    /// was already present. The open-on-connect setting controls this independently of standby.
     /// </summary>
     private async Task LightIfNew(
     string device,
@@ -523,11 +522,11 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
     string why,
     CancellationToken ct)
     {
-        // Remember the phone even when standby or OpenOnConnect is off.
+        // Remember the phone even when OpenOnConnect is off.
         if (!_seen.Add(device))
             return;
 
-        if (!StandbyOn(device) || !cfg.Get().Display.OpenOnConnect)
+        if (!cfg.Get().Display.OpenOnConnect)
             return;
 
         try

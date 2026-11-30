@@ -1009,7 +1009,7 @@ public sealed class AdbReverseTests : IDisposable
             for (var i = 0; i < 300; i++)
             {
                 var calls = Calls();
-                if (done(calls) || calls.Count(c => c == "devices") >= 3) break;
+                if (done(calls) || calls.Count(c => c.StartsWith("devices")) >= 3) break;
                 await Task.Delay(100);
             }
             return Calls();
@@ -1050,15 +1050,20 @@ public sealed class AdbReverseTests : IDisposable
         Assert.Contains(want, calls);
     }
 
-    /// <summary>The agent's own rule is left alone: no re-binding and no panel opening every round.</summary>
+    /// <summary>The agent's own rule is left alone: no re-binding and one panel opening at startup.</summary>
     [Fact]
     public async Task TheAgentsOwnRuleIsLeftAlone()
     {
         var fake = FakeAdb(["FAKE1"], "UsbFfs tcp:8765 tcp:8765", homeRefused: null);
-        var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1", display = new { homeScreen = false, keepAwake = false } },
-            null, _ => false);
-        Assert.True(calls.Count(c => c == "devices") >= 2, "the loop did not run twice");
-        Assert.DoesNotContain(calls, c => c.StartsWith("-s FAKE1 reverse tcp:") || c.Contains("am start"));
+        var path = Path.Combine(_dir, "config.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new { adbPath = fake, deviceSerial = "FAKE1", display = new { homeScreen = false, keepAwake = false } }));
+        using var adb = new AdbReverse(new ConfigStore(path), NullLogger<AdbReverse>.Instance);
+        await Pass(adb);
+        await Pass(adb);
+        var calls = Calls();
+        Assert.True(calls.Count(c => c.StartsWith("devices")) >= 2, string.Join("\n", calls));
+        Assert.DoesNotContain(calls, c => c.StartsWith("-s FAKE1 reverse tcp:"));
+        Assert.True(calls.Count(c => c.Contains("am start")) == 1, string.Join("\n", calls));
     }
 
     /// <summary>
@@ -1073,7 +1078,7 @@ public sealed class AdbReverseTests : IDisposable
         var fake = FakeAdb(["FAKE1"], "", homeRefused: null);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1",
                 display = new { homeScreen = false, keepAwake = false, followComputerLock = false, openOnConnect } },
-            null, c => c.Count(x => x == "devices") >= 2);
+            null, c => c.Count(x => x.StartsWith("devices")) >= 2);
         Assert.Contains("-s FAKE1 reverse tcp:8765 tcp:8765", calls);
         Assert.Equal(openOnConnect, calls.Contains("-s FAKE1 shell am start -n net.oxog.phonebox.deskpanel/.MainActivity"));
         Assert.Equal(openOnConnect, calls.Contains("-s FAKE1 shell input keyevent KEYCODE_WAKEUP"));
@@ -1088,7 +1093,7 @@ public sealed class AdbReverseTests : IDisposable
         var fake = FakeAdb(["FAKE1"], rule, homeRefused: null);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1",
             display = new { homeScreen = false, keepAwake = false, followComputerLock = false, openOnConnect, standby = "power" } },
-            null, c => c.Count(x => x == "devices") >= 2);
+            null, c => c.Count(x => x.StartsWith("devices")) >= 2);
         Assert.Equal(openOnConnect, calls.Any(c => c.StartsWith("-s FAKE1 shell am start -n net.oxog.phonebox.deskpanel/.MainActivity")));
         Assert.Equal(openOnConnect, calls.Contains("-s FAKE1 shell input keyevent KEYCODE_WAKEUP"));
     }
@@ -1103,7 +1108,7 @@ public sealed class AdbReverseTests : IDisposable
         var fake = FakeAdb(["FAKE1"], "", homeRefused: null);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1",
             display = new { homeScreen = false, keepAwake = false, followComputerLock = false, openOnConnect = true, standby, wakeOnUnlock } },
-            null, c => c.Count(x => x == "devices") >= 2);
+            null, c => c.Count(x => x.StartsWith("devices")) >= 2);
         const string plain = "-s FAKE1 shell am start -n net.oxog.phonebox.deskpanel/.MainActivity";
         Assert.Equal(!marked, calls.Contains(plain));
         Assert.Equal(marked, calls.Contains(plain + " --ez agentWake true"));
@@ -1120,7 +1125,7 @@ public sealed class AdbReverseTests : IDisposable
         var fake = FakeAdb(["FAKE1"], "", homeRefused: null, reverseRefused: "FAKE1", sdk: 22);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1",
                 display = new { homeScreen = false, keepAwake = false, followComputerLock = false, openOnConnect = true } },
-            null, c => c.Count(x => x == "devices") >= 3);
+            null, c => c.Count(x => x.StartsWith("devices")) >= 3);
         Assert.Equal(1, calls.Count(x => x == "-s FAKE1 shell am start -n net.oxog.phonebox.deskpanel/.MainActivity"));
         // and the rule is set once: setting it again drops the panel's open connection
         Assert.Equal(1, calls.Count(x => x == "-s FAKE1 reverse tcp:8765 tcp:8765"));
@@ -1235,19 +1240,20 @@ public sealed class AdbReverseTests : IDisposable
 
     /// <summary>
     /// The USB port changes when the agent restarts. The phone still has the old rule: it is pointed at the new port,
-    /// but the phone was not just plugged in, so it is neither woken nor brought to the panel.
+    /// and the panel is brought up once for the new agent session.
     /// </summary>
     [Theory]
     [InlineData("UsbFfs tcp:8765 tcp:8765")]  // an agent from before the USB port
     [InlineData("UsbFfs tcp:8765 tcp:51234")] // this agent's previous run
-    public async Task AnAgentRestartMovesTheTunnelWithoutWakingThePhone(string existing)
+    public async Task AnAgentRestartMovesTheTunnelAndOpensThePhone(string existing)
     {
         var fake = FakeAdb(["FAKE1"], existing, homeRefused: null, usbKey: UsbKey);
         var usb = new UsbLink(45678, Pin);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1", display = new { homeScreen = false, keepAwake = false, followComputerLock = false } },
-            new AgentEndpoint(8765), c => c.Count(x => x == "devices") >= 2, usb);
+            new AgentEndpoint(8765), c => c.Count(x => x.StartsWith("devices")) >= 2, usb);
         Assert.Contains("-s FAKE1 reverse tcp:8765 tcp:45678", calls);
-        Assert.DoesNotContain(calls, c => c.Contains("am start") || c.Contains("KEYCODE_WAKEUP"));
+        Assert.Equal(1, calls.Count(c => c.Contains("am start")));
+        Assert.Contains(calls, c => c.Contains("KEYCODE_WAKEUP"));
         Assert.True(usb.HasKey("FAKE1"));
     }
 
@@ -1261,8 +1267,8 @@ public sealed class AdbReverseTests : IDisposable
         var fake = FakeAdb(["FAKE1"], "", homeRefused: null, usbKey: null, appVersion: "0.9.23");
         var usb = new UsbLink(45678, Pin);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1", display = new { homeScreen = false, keepAwake = false, followComputerLock = false } },
-            new AgentEndpoint(8765), c => c.Count(x => x == "devices") >= 3, usb);
-        Assert.True(calls.Count(c => c == "devices") >= 3, "the loop did not run three times");
+            new AgentEndpoint(8765), c => c.Count(x => x.StartsWith("devices")) >= 3, usb);
+        Assert.True(calls.Count(c => c.StartsWith("devices")) >= 3, "the loop did not run three times");
         Assert.Equal(1, calls.Count(c => c == Dumpsys));
         Assert.DoesNotContain(KeyQuery, calls);
         Assert.DoesNotContain(PinWrite, calls);
@@ -1280,7 +1286,7 @@ public sealed class AdbReverseTests : IDisposable
         var fake = FakeAdb(["FAKE1"], "", homeRefused: null, usbKey: UsbKey, appVersion: "0.9.23", ownsProvider: false);
         var usb = new UsbLink(45678, Pin);
         var calls = await RunUntil(fake, new { adbPath = fake, deviceSerial = "FAKE1", display = new { homeScreen = false, keepAwake = false, followComputerLock = false } },
-            new AgentEndpoint(8765), c => c.Count(x => x == "devices") >= 2, usb);
+            new AgentEndpoint(8765), c => c.Count(x => x.StartsWith("devices")) >= 2, usb);
         Assert.Contains(Dumpsys, calls);
         Assert.DoesNotContain(KeyQuery, calls);
         Assert.DoesNotContain(PinWrite, calls);
