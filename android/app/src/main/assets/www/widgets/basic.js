@@ -128,8 +128,9 @@ W.media = {
       bars.forEach((bar, i) => {
         const start = Math.floor(i * bands.length / bars.length);
         const end = Math.max(start + 1, Math.floor((i + 1) * bands.length / bars.length));
-        const peak = Math.max(0, ...bands.slice(start, end));
-        bar.style.transform = `scaleY(${Math.max(.06, Math.min(1, peak / 100))})`;
+        const group = bands.slice(start, end);
+        const level = group.reduce((sum, value) => sum + value, 0) / group.length;
+        bar.style.transform = `scaleY(${Math.max(.06, Math.min(1, level / 70))})`;
       });
     };
     const sourceIcon = q('.m-source-icon');
