@@ -3366,7 +3366,7 @@ export async function loadPush() {
 // While the PC is unreachable the app (which holds the PC's MAC addresses) can wake it. The page only ever passes the
 // computer's id to the bridge. One tap sends one burst; the button waits 10 s before it can send again and reports
 // "didn't wake" after 3 minutes. The agent answering again (setOnline(true)) resets everything.
-const WAKE_COOLDOWN_MS = 10_000, WAKE_WINDOW_MS = 180_000;
+const WAKE_COOLDOWN_MS = 60_000, WAKE_WINDOW_MS = 180_000;
 let wakeAt = 0, wakeTicker = 0, canWakeAt = 0, canWakeNow = false;
 // canWake() looks at the phone's network interfaces: asked at most every 5 s, since a PC that sleeps all night keeps
 // this panel offline (and calling it on every failed poll) for hours

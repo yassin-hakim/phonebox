@@ -1,0 +1,16 @@
+# Wake the PC from another Android phone
+
+This setup uses a dedicated Android phone at home as the Wake-on-LAN sender. The other phone reaches it through Tailscale. The PC is not involved in relaying the command while asleep.
+
+## Set up
+
+1. Keep the desk phone on the PC's home Wi-Fi and connect both phones to the same Tailscale tailnet. Do not select an exit node unless you specifically need one.
+2. Connect the desk phone to the running PhoneBox PC agent by USB once. PhoneBox stores only the PC name, local IP addresses, and eligible LAN MAC addresses as its wake target. The PC agent's credential and Claude credentials are not copied into the relay or caller app.
+3. On the desk phone, open **Wake relay setup** and tap **Start wake relay**. Leave its foreground notification enabled. The screen shows its Tailscale IP address and a random wake access key.
+4. On the other Android phone, open **PhoneBox Wake** and enter that address and key. Tap **Wake PC**. The caller stores them in its own Android app data and sends the command only to the specified Tailscale IP address.
+
+The desk phone accepts only `POST /wake` on its Tailscale address. It checks the access key before looking up the locally stored PC target. It sends a Wake-on-LAN packet only when its current Wi-Fi subnet contains a previously verified PC address. If the PC agent is offline, it retries for about one minute and stops early when the USB agent responds again.
+
+The PC's firmware and Ethernet adapter must support and be configured for Wake-on-LAN from the desired power state. Keep the PC connected to power and the desk phone powered, on home Wi-Fi, and on Tailscale. This setup does not require router port forwarding or an external wake service.
+
+On Android, the relay service starts after boot once it has been set up. Some phone vendors restrict automatic background starts; if the desk phone's **PhoneBox wake relay** notification is missing after a reboot, open **Wake relay setup** and tap **Start wake relay** again.

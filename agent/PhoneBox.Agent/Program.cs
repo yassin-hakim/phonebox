@@ -324,7 +324,9 @@ app.Use(async (ctx, next) =>
         or "/api/update/apply" or "/api/update/check" or "/api/proxy" or "/api/obs-test"
         or "/api/work/conversation" or "/api/claude/hook" or "/api/codex/hook" or "/api/mqtt/test"
         or "/api/cursor/hook" or "/api/workbuddy/hook" or "/api/settings/shortcut-icon"
-        || new[] { "/api/pair/", "/api/wake/", "/api/controls/spotify/", "/api/controls/plex/",
+        || (path.StartsWith("/api/wake/", StringComparison.Ordinal)
+            && (path != "/api/wake/target" || ctx.Connection.LocalPort != usb.Port))
+        || new[] { "/api/pair/", "/api/controls/spotify/", "/api/controls/plex/",
             "/api/controls/radio-directory/", "/api/controls/obs", "/api/discord", "/api/ha/",
             "/api/immich/", "/api/obs", "/api/approvals" }.Any(prefix => path.StartsWith(prefix, StringComparison.Ordinal)))
     {
@@ -378,6 +380,13 @@ app.MapGet("/api/pair", (HttpRequest req, ConfigStore cfg) =>
 
 // The MAC addresses of this computer's LAN adapters: the phone keeps them to wake this PC while the agent is not running.
 app.MapGet("/api/wake/macs", () => Results.Json(new { macs = WakeOnLan.LocalMacs() }));
+// USB-only phones keep this local identity so they can wake the PC after the agent stops.
+app.MapGet("/api/wake/target", () => Results.Json(new
+{
+    name = Environment.MachineName,
+    hosts = Lan.Addresses(),
+    macs = WakeOnLan.LocalMacs(),
+}));
 
 // Pairing without USB (see PairingCodes). Start and cancel are local only (settings page); the phone claims over Wi-Fi.
 app.MapPost("/api/pair/start", (ConfigStore cfg, PairingCodes codes) =>

@@ -64,6 +64,14 @@ class AgentLink(private val context: Context) {
 
     @Volatile private var pcs: List<Pc> = if (USB_ONLY) emptyList() else loadPcs()
     @Volatile private var activeId: String? = prefs.getString("active", null)
+    private fun wakeTarget(): Pc? = runCatching {
+        prefs.getString("wake_target", null)?.let { text ->
+            val saved = JSONObject(text)
+            Pc(saved.getString("id"), saved.optString("name"),
+                saved.getJSONArray("hosts").let { a -> (0 until a.length()).map { a.getString(it) } },
+                0, "", WakePacket.macsFrom(saved.optJSONArray("macs")) ?: emptyList())
+        }
+    }.getOrNull()
 
     private fun loadPcs(): List<Pc> {
         // 0.6.x stored a single pairing in plain keys; move it into the list
@@ -105,6 +113,9 @@ class AgentLink(private val context: Context) {
 
     /** The paired computers for the panel: [{"id", "name", "active"}]. */
     fun pcsJson(): String {
+        if (USB_ONLY) return JSONArray().apply {
+            wakeTarget()?.let { put(JSONObject().put("id", it.id).put("name", it.name).put("active", true)) }
+        }.toString()
         val active = activePc()?.id
         return JSONArray().apply { pcs.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("active", it.id == active)) } }.toString()
     }
@@ -720,7 +731,10 @@ class AgentLink(private val context: Context) {
     }
 
     /** True when the active computer's MACs are known and the phone is on that computer's own network, where a packet can be sent. */
-    fun canWake(): Boolean = activePc()?.let { it.macs.isNotEmpty() && wakeTargets(it).isNotEmpty() } == true
+    fun canWake(): Boolean = (if (USB_ONLY) wakeTarget() else activePc())
+        ?.let { it.macs.isNotEmpty() && wakeTargets(it).isNotEmpty() } == true
+
+    fun wakeCurrent(): Boolean = (if (USB_ONLY) wakeTarget() else activePc())?.let { wake(it.id) } == true
 
     /**
      * Sends the magic packet for the stored computer [id] (3 times, 100 ms apart) to its MACs, on the phone's links to
@@ -729,23 +743,35 @@ class AgentLink(private val context: Context) {
      * once it is queued.
      */
     fun wake(id: String): Boolean {
-        if (USB_ONLY) return false
-        val pc = pcs.firstOrNull { it.id == id } ?: return false
+        val pc = (if (USB_ONLY) wakeTarget()?.takeIf { it.id == id } else pcs.firstOrNull { it.id == id }) ?: return false
         val macs = pc.macs.mapNotNull { WakePacket.parseMac(it) }
         val targets = wakeTargets(pc)
         if (macs.isEmpty() || targets.isEmpty()) return false
         val networks = targets.toMap() // looked up once per burst, not for every packet
         return try {
             background.execute {
-                WakePacket.burst(macs, targets.map { it.first }, send = { link, target, packet ->
-                    val network = networks.getValue(link)
-                    java.net.DatagramSocket().use {
-                        // inside use: a bind that fails (Wi-Fi gone since the lookup) must still close the socket
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) network.bindSocket(it)
-                        it.broadcast = true
-                        it.send(java.net.DatagramPacket(packet, packet.size, target, WakePacket.PORT))
+                repeat(if (USB_ONLY) 12 else 1) { attempt ->
+                    if (USB_ONLY) {
+                        val connected = usb("GET", "/api/info", 1000)
+                        if (connected != null) { connected.body.close(); return@execute }
                     }
-                })
+                    val sent = WakePacket.burst(macs, targets.map { it.first }, send = { link, target, packet ->
+                        val network = networks.getValue(link)
+                        java.net.DatagramSocket().use {
+                            try {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) network.bindSocket(it)
+                            } catch (error: java.net.SocketException) {
+                                // Android VPNs can deny binding to the Wi-Fi network even when they route local
+                                // addresses directly. Only that denial permits a normal-route fallback.
+                                if (!error.message.orEmpty().contains("EPERM")) throw error
+                            }
+                            it.broadcast = true
+                            it.send(java.net.DatagramPacket(packet, packet.size, target, WakePacket.PORT))
+                        }
+                    })
+                    if (sent == 0) android.util.Log.w("PhoneBoxWake", "Wake burst sent no packets")
+                    if (USB_ONLY && attempt < 11) Thread.sleep(5000)
+                }
             }
             true
         } catch (_: java.util.concurrent.RejectedExecutionException) { false }
@@ -759,11 +785,29 @@ class AgentLink(private val context: Context) {
         try {
             background.execute {
                 try {
-                    refreshPairing(usbConnection("/api/pair"))
+                    if (USB_ONLY) refreshWakeTarget() else refreshPairing(usbConnection("/api/pair"))
                 } catch (_: Exception) {
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
+        }
+    }
+
+    private fun refreshWakeTarget() {
+        val pin = UsbKey.pin(context) ?: return
+        val reply = usb("GET", "/api/wake/target", 3000) ?: return
+        if (reply.code != 200) { reply.body.close(); return }
+        val info = JSONObject(reply.body.bufferedReader().use { it.readText() })
+        val hosts = info.getJSONArray("hosts").let { a -> (0 until a.length()).map { a.getString(it) } }
+            .filter { PairLink.isLocalAddress(it) }
+        val macs = WakePacket.macsFrom(info.optJSONArray("macs")) ?: return
+        if (hosts.isEmpty()) return
+        val target = Pc(pin, info.optString("name"), hosts, 0, "", macs)
+        synchronized(pcsLock) {
+            if (!closed) {
+                prefs.edit().putString("wake_target", JSONObject().put("id", pin).put("name", target.name)
+                    .put("hosts", JSONArray(hosts)).put("macs", JSONArray(macs)).toString()).apply()
+            }
         }
     }
 
