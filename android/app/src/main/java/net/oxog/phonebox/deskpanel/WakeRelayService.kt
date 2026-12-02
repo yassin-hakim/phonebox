@@ -81,14 +81,16 @@ class WakeRelayService : Service() {
         val expected = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("token", "").orEmpty()
         val valid = expected.isNotEmpty() && MessageDigest.isEqual(
             authorization.toByteArray(), "Bearer $expected".toByteArray())
-        val status = when {
-            !valid -> "401 Unauthorized"
-            request != "POST /wake HTTP/1.1" -> "404 Not Found"
-            !link.canWake() -> "503 Service Unavailable"
-            link.wakeCurrent() -> "202 Accepted"
-            else -> "503 Service Unavailable"
+        val (status, detail) = when {
+            !valid -> "401 Unauthorized" to "Access key rejected"
+            request != "POST /wake HTTP/1.1" -> "404 Not Found" to "Unknown request"
+            !link.canWake() -> "503 Service Unavailable" to "No paired PC MAC on this Wi-Fi network"
+            link.wakeCurrent() > 0 -> "202 Accepted" to "Wake packets sent on home Wi-Fi; retrying for one minute"
+            else -> "503 Service Unavailable" to "Wi-Fi socket sent no wake packets"
         }
-        socket.getOutputStream().write("HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        val body = detail.toByteArray(Charsets.UTF_8)
+        socket.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+            "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.UTF_8) + body)
     }
 
     private fun BufferedReader.readLimitedLine(limit: Int): String? {

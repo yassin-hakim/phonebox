@@ -153,7 +153,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun applyStandbySetting(mode: String, graceSec: Int) {
         if (standbyDestroyed) return
         val m = when (mode.trim().lowercase()) { "power" -> "power"; "data" -> "data"; else -> "off" }
-        val g = graceSec.coerceIn(3, 600)
+        val g = graceSec.coerceIn(3, 3600)
         if (m == standbyMode && g * 1000L == standbyGraceMs) return
         standbyMode = m
         standbyGraceMs = g * 1000L

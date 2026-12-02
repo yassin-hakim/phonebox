@@ -11,11 +11,13 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
@@ -336,6 +338,7 @@ class AgentLink(private val context: Context) {
         } ?: ""
     }.getOrDefault("")
     private val background = Executors.newSingleThreadExecutor()
+    private val relayRetrying = AtomicBoolean(false)
     @Volatile private var lastPair = 0L
     @Volatile private var preferredHost = 0
     @Volatile private var factory: Pair<String, SSLSocketFactory>? = null
@@ -743,7 +746,62 @@ class AgentLink(private val context: Context) {
     fun canWake(): Boolean = (if (USB_ONLY) wakeTarget() else activePc())
         ?.let { it.macs.isNotEmpty() && wakeTargets(it).isNotEmpty() } == true
 
-    fun wakeCurrent(): Boolean = (if (USB_ONLY) wakeTarget() else activePc())?.let { wake(it.id) } == true
+    /** The remote relay answers only after a packet was submitted to the local Wi-Fi socket. */
+    fun wakeCurrent(): Int {
+        val pc = (if (USB_ONLY) wakeTarget() else activePc()) ?: return 0
+        val macs = pc.macs.mapNotNull { WakePacket.parseMac(it) }
+        val targets = wakeTargets(pc)
+        if (macs.isEmpty() || targets.isEmpty()) return 0
+        val first = sendWakeBurst(macs, targets)
+        if (first == 0) return 0
+        if (relayRetrying.compareAndSet(false, true)) {
+            try {
+                background.execute {
+                    try {
+                        repeat(11) {
+                            Thread.sleep(5000)
+                            val online = try {
+                                request("GET", "/api/info", 1000).let { reply ->
+                                    reply.body.use { }
+                                    reply.code < 400
+                                }
+                            } catch (_: Exception) { false }
+                            if (online) return@execute
+                            sendWakeBurst(macs, targets)
+                        }
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    } finally {
+                        relayRetrying.set(false)
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) { relayRetrying.set(false) }
+        }
+        return first
+    }
+
+    private fun sendWakeBurst(macs: List<ByteArray>, targets: List<Pair<LanLink, android.net.Network>>): Int {
+        val networks = targets.toMap()
+        val sent = WakePacket.burst(macs, targets.map { it.first }, send = { link, target, packet ->
+            val network = networks.getValue(link)
+            // Bind the source address as well as the Android network. If a VPN denies network.bindSocket,
+            // the socket still uses the local Wi-Fi address rather than the VPN's source address.
+            java.net.DatagramSocket(null).use {
+                it.bind(InetSocketAddress(link.address, 0))
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) network.bindSocket(it)
+                }
+                catch (error: java.net.SocketException) {
+                    if (!error.message.orEmpty().contains("EPERM")) throw error
+                    android.util.Log.w("PhoneBoxWake", "Wi-Fi network binding denied; using the Wi-Fi source address")
+                }
+                it.broadcast = true
+                it.send(java.net.DatagramPacket(packet, packet.size, target, WakePacket.PORT))
+            }
+        })
+        if (sent == 0) android.util.Log.w("PhoneBoxWake", "Wake burst sent no packets")
+        return sent
+    }
 
     /**
      * Sends the magic packet for the stored computer [id] (3 times, 100 ms apart) to its MACs, on the phone's links to
@@ -756,7 +814,6 @@ class AgentLink(private val context: Context) {
         val macs = pc.macs.mapNotNull { WakePacket.parseMac(it) }
         val targets = wakeTargets(pc)
         if (macs.isEmpty() || targets.isEmpty()) return false
-        val networks = targets.toMap() // looked up once per burst, not for every packet
         return try {
             background.execute {
                 repeat(if (USB_ONLY) 12 else 1) { attempt ->
@@ -764,21 +821,7 @@ class AgentLink(private val context: Context) {
                         val connected = usb("GET", "/api/info", 1000)
                         if (connected != null) { connected.body.close(); return@execute }
                     }
-                    val sent = WakePacket.burst(macs, targets.map { it.first }, send = { link, target, packet ->
-                        val network = networks.getValue(link)
-                        java.net.DatagramSocket().use {
-                            try {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) network.bindSocket(it)
-                            } catch (error: java.net.SocketException) {
-                                // Android VPNs can deny binding to the Wi-Fi network even when they route local
-                                // addresses directly. Only that denial permits a normal-route fallback.
-                                if (!error.message.orEmpty().contains("EPERM")) throw error
-                            }
-                            it.broadcast = true
-                            it.send(java.net.DatagramPacket(packet, packet.size, target, WakePacket.PORT))
-                        }
-                    })
-                    if (sent == 0) android.util.Log.w("PhoneBoxWake", "Wake burst sent no packets")
+                    sendWakeBurst(macs, targets)
                     if (USB_ONLY && attempt < 11) Thread.sleep(5000)
                 }
             }

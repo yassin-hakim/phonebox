@@ -631,6 +631,16 @@ public class ConfigTests
         Assert.Equal(expected, display.GetProperty("standby").GetString());
         Assert.Equal("power", c.Display.Standby); // the saved value is unchanged
     }
+
+    [Fact]
+    public void StandbyGraceAllowsFifteenMinutes()
+    {
+        var c = Load("""{"deviceSerial":"FAKE1","display":{"standby":"data","standbyGraceSec":900}}""");
+        Assert.Equal(900, c.Display.StandbyGraceSec);
+        var display = JsonSerializer.SerializeToElement(c.ToPublic(standbyForPhone: true), ConfigStore.WriteOpts).GetProperty("display");
+        Assert.Equal("data", display.GetProperty("standby").GetString());
+        Assert.Equal(900, display.GetProperty("standbyGraceSec").GetInt32());
+    }
 }
 
 public class LanTests

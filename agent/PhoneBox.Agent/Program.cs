@@ -325,6 +325,7 @@ app.Use(async (ctx, next) =>
         or "/api/work/conversation" or "/api/claude/hook" or "/api/codex/hook" or "/api/mqtt/test"
         or "/api/cursor/hook" or "/api/workbuddy/hook" or "/api/settings/shortcut-icon"
         || (path.StartsWith("/api/wake/", StringComparison.Ordinal)
+            && path != "/api/wake/macs"
             && (path != "/api/wake/target" || ctx.Connection.LocalPort != usb.Port))
         || new[] { "/api/controls/spotify/", "/api/controls/plex/",
             "/api/controls/radio-directory/", "/api/controls/obs", "/api/discord", "/api/ha/",
@@ -1210,7 +1211,10 @@ app.MapGet("/api/widget/{page}/{widget}", (string page, string widget, bool? for
 app.MapGet("/api/config", (ConfigStore cfg, HttpRequest req, ShortcutIconUploads icons, WallpaperStore wallpaper) =>
 {
     var settings = cfg.Get();
-    var standby = req.HttpContext.Connection.LocalPort == usb.Port && usb.MatchesPhone(settings.DeviceSerial, req.Headers.Authorization);
+    // A desk phone that falls back to the authenticated LAN connection still needs its standby setting.
+    // The Wi-Fi token is shared by paired phones, so the named USB phone remains the configuration gate.
+    var standby = (req.HttpContext.Connection.LocalPort == usb.Port && usb.MatchesPhone(settings.DeviceSerial, req.Headers.Authorization))
+        || (activeLanPort is { } lanPort && req.HttpContext.Connection.LocalPort == lanPort && settings.DeviceSerial is { Length: > 0 });
     return Results.Json(new
     {
         version = cfg.Version.ToString(),

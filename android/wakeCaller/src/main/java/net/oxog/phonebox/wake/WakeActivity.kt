@@ -63,10 +63,13 @@ class WakeActivity : Activity() {
                         connection.readTimeout = 5000
                         connection.instanceFollowRedirects = false
                         connection.setRequestProperty("Authorization", "Bearer $secret")
-                        when (connection.responseCode) {
-                            202 -> "Wake request sent. The desk phone will retry for one minute."
+                        val code = connection.responseCode
+                        val detail = (if (code < 400) connection.inputStream else connection.errorStream)
+                            ?.bufferedReader()?.use { it.readText().take(160) }.orEmpty()
+                        when (code) {
+                            202 -> detail.ifBlank { "Wake request sent. The desk phone will retry for one minute." }
                             401 -> "Access key was rejected."
-                            503 -> "Desk phone is connected, but cannot reach the home Wi-Fi wake target."
+                            503 -> detail.ifBlank { "Desk phone is connected, but cannot reach the home Wi-Fi wake target." }
                             else -> "Desk phone refused the request."
                         }
                     } finally { connection.disconnect() }
