@@ -41,7 +41,7 @@ public sealed class SpectrumAnalyzer(ConfigStore config, ILogger<SpectrumAnalyze
     /// <summary>The latest bands, 0–100 each, or null before the first one.</summary>
     public int[]? Frame() => _frame;
 
-    public bool Shown() => config.Get().Widgets(enabledPagesOnly: true).Any(w => w.Type == WidgetType);
+    public bool Shown() => config.Get().Widgets(enabledPagesOnly: true).Any(w => w.Type is WidgetType or "media");
 
     /// <summary>
     /// A panel shows a visualizer: start capture (if needed) and keep it going for a few seconds. Refused (false) when no

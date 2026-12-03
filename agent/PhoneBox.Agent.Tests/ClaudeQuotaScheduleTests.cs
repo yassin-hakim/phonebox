@@ -54,6 +54,21 @@ public sealed class ClaudeQuotaScheduleTests : IDisposable
         Assert.Null(transport.ActivityHeadersPropagator);
     }
 
+    [Theory]
+    [InlineData("30000", "Extra credits · Used $212.43 of $300.00")]
+    [InlineData("null", "Extra credits · Used $212.43")]
+    public async Task ClaudeCreditsDisplayTheSpendInDollars(string limit, string expected)
+    {
+        SignIn("token-1", _t0 + 3_600_000);
+        var response = Usage[..^1] + $$$""", "extra_usage":{"is_enabled":true,"used_credits":21243,"monthly_limit":{{{limit}}},"currency":"USD"}}""";
+        _api.Respond(HttpStatusCode.OK, response);
+        var agent = Agent();
+
+        await agent.ClaudeTickAsync(_t0, default);
+
+        Assert.Equal(expected, Claude(agent).Extra);
+    }
+
     [Fact]
     public async Task ExtraCredentialDirsGetACardEachAndAMissingOneSaysSo()
     {

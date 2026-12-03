@@ -977,10 +977,22 @@ public sealed partial class QuotaMonitor(ConfigStore config, ILogger<QuotaMonito
 
     private static string? ClaudeExtra(JsonElement root)
     {
-        if (root.TryGetProperty("extra_usage", out var x) && x.ValueKind == JsonValueKind.Object
-            && x.TryGetProperty("is_enabled", out var en) && en.ValueKind == JsonValueKind.True)
-            return $"Extra usage on · {Num(x, "utilization") ?? 0:0}%";
-        return null;
+        if (!root.TryGetProperty("extra_usage", out var usage) || usage.ValueKind != JsonValueKind.Object ||
+            !usage.TryGetProperty("is_enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True)
+            return null;
+
+        if (Num(usage, "used_credits") is >= 0 and var used)
+        {
+            var currency = Str(usage, "currency") ?? "USD";
+            if (currency.Length != 3 || !currency.All(char.IsAsciiLetterUpper)) currency = "USD";
+            string Money(double cents) => currency == "USD"
+                ? FormattableString.Invariant($"${cents / 100:0.00}")
+                : FormattableString.Invariant($"{cents / 100:0.00} {currency}");
+            return Num(usage, "monthly_limit") is >= 0 and var limit
+                ? $"Extra credits · Used {Money(used)} of {Money(limit)}"
+                : $"Extra credits · Used {Money(used)}";
+        }
+        return Num(usage, "utilization") is >= 0 and var percent ? $"Extra usage on · {percent:0}%" : "Extra usage on";
     }
 
     private static string PlanLabel(string? sub, string? tier)
